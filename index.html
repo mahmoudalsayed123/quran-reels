@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>صانع ريلز القرآن</title>
+<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0e1116;--card:#171b22;--tx:#eef0f3;--ac:#e8c872;--bd:#2a303b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:Cairo,sans-serif}
+.wrap{max-width:980px;margin:auto;padding:16px;display:grid;gap:16px;grid-template-columns:1fr 320px}
+@media(max-width:800px){.wrap{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px}
+h1{font-size:20px;margin:0 0 12px;color:var(--ac)}
+label{display:block;font-size:13px;margin:10px 0 4px;opacity:.8}
+select,input[type=file]{width:100%;padding:9px;border-radius:8px;border:1px solid var(--bd);background:#0e1116;color:var(--tx);font-family:inherit}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.sw{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.sw b{padding:8px 13px;border-radius:20px;background:#262d38;font-size:13px;font-weight:400;cursor:pointer;border:2px solid transparent}
+.sw b.on{border-color:var(--ac)}
+button{padding:11px;border:0;border-radius:10px;font:700 15px Cairo;cursor:pointer;margin-top:12px;width:100%}
+.p{background:var(--ac);color:#000}.s{background:#262d38;color:var(--tx)}
+canvas{width:100%;max-width:300px;aspect-ratio:9/16;border-radius:12px;display:block;margin:auto;background:#000}
+#ctl{display:flex;align-items:center;gap:8px;margin:12px auto 0;max-width:300px}
+#ctl button{width:auto;margin:0;padding:8px 12px}
+#ctl input[type=range]{flex:1;accent-color:#e8c872}
+#prog{width:100%;max-width:300px;display:block;margin:10px auto 0;accent-color:#e8c872}
+#st{font-size:13px;margin-top:10px;text-align:center;min-height:20px;opacity:.85}
+#dl{display:none;cursor:pointer;text-align:center;margin-top:10px;color:var(--ac);font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="card">
+  <h1>🎙️ صانع ريلز القرآن الكريم</h1>
+  <label>القارئ</label><select id="rec"></select>
+  <label>السورة</label><select id="sur"></select>
+  <div class="row">
+   <div><label>من آية</label><select id="from"></select></div>
+   <div><label>إلى آية</label><select id="to"></select></div>
+  </div>
+  <label>الخلفية</label>
+  <div class="sw" id="sw"></div>
+  <label>أو ارفع صورة / فيديو</label>
+  <input type="file" id="file" accept="image/*,video/*">
+  <label>صيغة الفيديو</label><select id="fmt"><option value="webm">WebM (الأضمن)</option><option value="mp4">MP4 (تجريبي)</option></select>
+  <label>الفاصل بين الآيات</label><select id="gap"><option value="0">متصل (بدون فاصل)</option><option value="0.25">فاصل صغير</option><option value="0.5">فاصل متوسط</option></select>
+  <button class="s" id="prev">▶ معاينة (بدون تسجيل)</button>
+  <button class="p" id="mk">🎬 إنشاء الفيديو</button>
+  <button class="s" id="stop">⏹ إيقاف</button>
+  <button class="s" id="net">🔌 فحص الاتصال بسيرفرات الصوت</button>
+  <div id="st"></div>
+  <a id="dl">⬇ تحميل الفيديو</a>
+  <video id="pv" controls playsinline style="display:none;width:100%;max-width:300px;margin:12px auto 0;border-radius:10px"></video>
+ </div>
+ <div class="card"><canvas id="cv"></canvas>
+  <progress id="prog" value="0" max="1"></progress>
+  <div id="ctl">
+   <button class="s" id="pp" title="إيقاف مؤقت / تشغيل">⏸</button>
+   <button class="s" id="mute" data-m="0" title="كتم">🔊</button>
+   <input type="range" id="vol" min="0" max="1" step="0.05" value="1" title="مستوى الصوت">
+  </div></div>
+</div>
+
+<script>
+const API='https://api.alquran.cloud/v1/';
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d');
+const W=720,H=1280;cv.width=W;cv.height=H;
+const grads=[['#0f2027','#2c5364'],['#1a1a2e','#16213e'],['#134e5e','#71b280'],['#42275a','#734b6d'],['#232526','#414345'],['#3a1c71','#d76d77']];
+let bg={type:'anim',i:0},media=null,ayahs=[],surNo=1,audio=null,stopped=false,busy=false;
+
+// ---------- init ----------
+['شفق متحرك','سماء ونجوم','أمواج','إضاءة ذهبية','زخرفة هندسية','أشعة نور'].forEach((nm,i)=>{
+ const b=document.createElement('b');b.textContent=nm;
+ b.onclick=()=>{bg={type:'anim',i};[...$('sw').children].forEach(x=>x.classList.remove('on'));b.classList.add('on');media=null};
+ $('sw').appendChild(b)});
+$('sw').children[0].classList.add('on');
+
+const SN="الفاتحة,البقرة,آل عمران,النساء,المائدة,الأنعام,الأعراف,الأنفال,التوبة,يونس,هود,يوسف,الرعد,إبراهيم,الحجر,النحل,الإسراء,الكهف,مريم,طه,الأنبياء,الحج,المؤمنون,النور,الفرقان,الشعراء,النمل,القصص,العنكبوت,الروم,لقمان,السجدة,الأحزاب,سبأ,فاطر,يس,الصافات,ص,الزمر,غافر,فصلت,الشورى,الزخرف,الدخان,الجاثية,الأحقاف,محمد,الفتح,الحجرات,ق,الذاريات,الطور,النجم,القمر,الرحمن,الواقعة,الحديد,المجادلة,الحشر,الممتحنة,الصف,الجمعة,المنافقون,التغابن,الطلاق,التحريم,الملك,القلم,الحاقة,المعارج,نوح,الجن,المزمل,المدثر,القيامة,الإنسان,المرسلات,النبأ,النازعات,عبس,التكوير,الانفطار,المطففين,الانشقاق,البروج,الطارق,الأعلى,الغاشية,الفجر,البلد,الشمس,الليل,الضحى,الشرح,التين,العلق,القدر,البينة,الزلزلة,العاديات,القارعة,التكاثر,العصر,الهمزة,الفيل,قريش,الماعون,الكوثر,الكافرون,النصر,المسد,الإخلاص,الفلق,الناس".split(',');
+const RC=[['Alafasy_128kbps','مشاري العفاسي'],['Abdul_Basit_Murattal_192kbps','عبد الباسط عبد الصمد (مرتل)'],['Abdul_Basit_Mujawwad_128kbps','عبد الباسط عبد الصمد (مجوّد)'],['Husary_128kbps','محمود خليل الحصري (مرتل)'],['Husary_Mujawwad_128kbps','محمود خليل الحصري (مجوّد)'],['Minshawy_Murattal_128kbps','محمد صديق المنشاوي (مرتل)'],['Minshawy_Mujawwad_192kbps','محمد صديق المنشاوي (مجوّد)'],['Mohammad_al_Tablaway_128kbps','محمد الطبلاوي'],['Mustafa_Ismail_48kbps','مصطفى إسماعيل'],['MaherAlMuaiqly128kbps','ماهر المعيقلي'],['Abdurrahmaan_As-Sudais_192kbps','عبد الرحمن السديس'],['Saood_ash-Shuraym_128kbps','سعود الشريم'],['Salah_Al_Budair_128kbps','صلاح البدير'],['Ahmed_ibn_Ali_al-Ajamy_128kbps_ketaballah.net','أحمد العجمي'],['Hudhaify_128kbps','علي الحذيفي'],['Abu_Bakr_Ash-Shaatree_128kbps','أبو بكر الشاطري'],['Muhammad_Ayyoub_128kbps','محمد أيوب'],['Muhammad_Jibreel_128kbps','محمد جبريل'],['Ghamadi_40kbps','سعد الغامدي'],['Hani_Rifai_192kbps','هاني الرفاعي'],['Nasser_Alqatami_128kbps','ناصر القطامي'],['Yasser_Ad-Dussary_128kbps','ياسر الدوسري'],['Abdullah_Basfar_192kbps','عبد الله بصفر'],['Ali_Jaber_64kbps','علي جابر'],['Khalid_Abdullaah_al-Qahtaanee_192kbps','خالد القحطاني'],['Muhsin_Al_Qasim_192kbps','محسن القاسم'],['Fares_Abbad_64kbps','فارس عباد'],['Abdullah_Matroud_128kbps','عبد الله المطرود'],['Salaah_AbdulRahman_Bukhatir_128kbps','صلاح بخاطر'],['Sahl_Yassin_128kbps','سهل ياسين'],['Ibrahim_Akhdar_32kbps','إبراهيم الأخضر'],['Karim_Mansoori_40kbps','كريم منصوري'],['Akram_AlAlaqimy_128kbps','أكرم العلاقمي'],['Ayman_Sowaid_64kbps','أيمن سويد'],['Yaser_Salamah_128kbps','ياسر سلامة']];
+function fill(){
+ $('sur').innerHTML=SN.map((n,i)=>`<option value="${i+1}">${i+1}. ${n}</option>`).join('');
+}
+async function init(){
+ fill();
+ const opt=(v,n)=>`<option value="${v}">${n}</option>`;
+ $('rec').innerHTML='<optgroup label="المصدر الأول (everyayah)">'+RC.map(r=>opt('ea:'+r[0],r[1])).join('')+'</optgroup>';
+ try{
+  const r=await fetch(API+'edition?format=audio&type=versebyverse').then(x=>x.json());
+  const ar=r.data.filter(e=>e.language==='ar');
+  if(ar.length)$('rec').insertAdjacentHTML('beforeend','<optgroup label="المصدر الثاني (alquran.cloud)">'+ar.map(e=>opt('in:'+e.identifier,e.name)).join('')+'</optgroup>');
+ }catch(e){}
+ await loadSurah();
+}
+async function loadSurah(){
+ surNo=+$('sur').value||1;
+ let d;try{d=await fetch(API+'surah/'+surNo+'/quran-uthmani').then(x=>{if(!x.ok)throw 0;return x.json()})}catch(e){setSt('تعذر تحميل نص الآيات. تأكد من الإنترنت وإنك فاتح الملف من المتصفح مش من داخل Claude، وغيّر السورة للمحاولة تاني.');return}
+ setSt('');
+ ayahs=d.data.ayahs.map(a=>{
+  let t=a.text;
+  if(a.numberInSurah===1&&surNo!==1&&surNo!==9)t=t.split(' ').slice(4).join(' ');
+  return{g:a.number,n:a.numberInSurah,text:t};
+ });
+ const o=ayahs.map((a,i)=>`<option value="${i}">${a.n}</option>`).join('');
+ $('from').innerHTML=o;$('to').innerHTML=o;$('to').value=0;
+ paint();
+}
+$('sur').onchange=loadSurah;
+$('from').onchange=()=>{if(+$('to').value<+$('from').value)$('to').value=$('from').value;paint()};
+$('to').onchange=()=>{if(+$('to').value<+$('from').value)$('from').value=$('to').value};
+
+$('file').onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ const u=URL.createObjectURL(f);
+ if(f.type.startsWith('video')){
+  const v=document.createElement('video');v.src=u;v.muted=true;v.loop=true;v.playsInline=true;v.play();media=v;
+ }else{const i=new Image();i.src=u;i.onload=()=>paint();media=i}
+ bg={type:'media'};[...$('sw').children].forEach(x=>x.classList.remove('on'));paint();
+};
+
+// ---------- drawing ----------
+const R=(()=>{let q=7;return()=>(q=(q*16807)%2147483647)/2147483647})();
+const stars=Array.from({length:140},()=>({x:R()*W,y:R()*H*.8,r:R()*1.8+.4,p:R()*6.28,sp:R()*2+.5}));
+const bok=Array.from({length:28},()=>({x:R()*W,y:R()*H,r:R()*60+20,sp:R()*30+15,a:R()*.25+.08,p:R()*6}));
+const vg=(c1,c2)=>{const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,c1);g.addColorStop(1,c2);ctx.fillStyle=g;ctx.fillRect(0,0,W,H)};
+const anims=[
+ t=>{ctx.fillStyle='#0b1220';ctx.fillRect(0,0,W,H);
+  ['#1fa88a','#3b6fd8','#8a4fd1','#d9a441'].forEach((c,i)=>{
+   const x=W/2+Math.sin(t*.25+i*1.7)*280,y=H*(.2+.2*i)+Math.cos(t*.2+i*2.1)*160;
+   const g=ctx.createRadialGradient(x,y,0,x,y,520);g.addColorStop(0,c+'cc');g.addColorStop(1,c+'00');
+   ctx.fillStyle=g;ctx.fillRect(0,0,W,H)})},
+ t=>{vg('#050914','#1b2a4a');ctx.fillStyle='#fff';
+  stars.forEach(s=>{ctx.globalAlpha=.4+.6*Math.abs(Math.sin(t*s.sp+s.p));ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,6.3);ctx.fill()});
+  ctx.globalAlpha=1;const k=(t%5)/5;
+  if(k<.12){const q=k/.12,x=W*.9-q*500,y=120+q*300,g=ctx.createLinearGradient(x,y,x+120,y-72);
+   g.addColorStop(0,'#fff');g.addColorStop(1,'#fff0');ctx.strokeStyle=g;ctx.lineWidth=3;
+   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+120,y-72);ctx.stroke()}
+  ctx.fillStyle='#f3e3a8';ctx.beginPath();ctx.arc(570,170,50,0,6.3);ctx.arc(592,155,44,0,6.3,true);ctx.fill()},
+ t=>{vg('#0a2a3a','#0f5c63');
+  for(let k=0;k<5;k++){ctx.fillStyle=`rgba(255,255,255,${.05+k*.03})`;ctx.beginPath();ctx.moveTo(0,H);
+   for(let x=0;x<=W;x+=12)ctx.lineTo(x,H*(.5+k*.09)+Math.sin(x/110+t*(.6+k*.2)+k)*28);
+   ctx.lineTo(W,H);ctx.fill()}},
+ t=>{vg('#1b1230','#3a1d1a');
+  bok.forEach(b=>{const L=H+200,y=(((b.y-t*b.sp)%L)+L)%L-100,x=b.x+Math.sin(t*.4+b.p)*30;
+   const g=ctx.createRadialGradient(x,y,0,x,y,b.r);g.addColorStop(0,`rgba(240,200,110,${b.a})`);g.addColorStop(1,'rgba(240,200,110,0)');
+   ctx.fillStyle=g;ctx.beginPath();ctx.arc(x,y,b.r,0,6.3);ctx.fill()})},
+ t=>{ctx.fillStyle='#0d2b2b';ctx.fillRect(0,0,W,H);ctx.strokeStyle='rgba(232,200,114,.35)';ctx.lineWidth=2;
+  const sz=200,off=(t*10)%sz;
+  for(let y=0;y<=H+sz;y+=sz)for(let x=0;x<=W+sz;x+=sz)for(let k=0;k<2;k++){
+   ctx.save();ctx.translate(x-off,y-off);ctx.rotate(k*Math.PI/4+t*.15);ctx.strokeRect(-60,-60,120,120);ctx.restore()}},
+ t=>{vg('#2b1055','#5a6fc0');
+  for(let i=0;i<12;i++){const a=Math.PI/2+(i-5.5)*.17+Math.sin(t*.3+i)*.06;
+   ctx.fillStyle='rgba(255,230,160,.11)';ctx.beginPath();ctx.moveTo(W/2,-100);
+   ctx.lineTo(W/2+Math.cos(a-.045)*1800,-100+Math.sin(a-.045)*1800);
+   ctx.lineTo(W/2+Math.cos(a+.045)*1800,-100+Math.sin(a+.045)*1800);ctx.fill()}}
+];
+function drawBg(t){
+ if(bg.type==='anim'||!media){anims[bg.i||0](t||0)}
+ else{
+  const w=media.videoWidth||media.naturalWidth,h=media.videoHeight||media.naturalHeight;
+  if(w){const k=Math.max(W/w,H/h);ctx.drawImage(media,(W-w*k)/2,(H-h*k)/2,w*k,h*k)}
+ }
+ ctx.fillStyle='rgba(0,0,0,.35)';ctx.fillRect(0,0,W,H);
+}
+function wrap(t,fs){
+ ctx.font=fs+'px "Amiri Quran"';
+ const L=[];let c='';
+ for(const w of t.split(' ')){const n=c?c+' '+w:w;
+  if(ctx.measureText(n).width>620&&c){L.push(c);c=w}else c=n}
+ L.push(c);return L;
+}
+function drawText(a){
+ if(!a)return;
+ let fs=64,L;
+ for(;fs>24;fs-=2){L=wrap(a.text,fs);if(L.length*fs*1.9<800)break}
+ ctx.textAlign='center';ctx.textBaseline='middle';ctx.direction='rtl';
+ ctx.fillStyle='#fff';ctx.font=fs+'px "Amiri Quran"';
+ const lh=fs*1.9,y0=620-(L.length-1)*lh/2;
+ L.forEach((l,i)=>ctx.fillText(l,W/2,y0+i*lh));
+ ctx.font='700 30px Cairo';ctx.fillStyle='#e8c872';
+ const sn=$('sur').selectedOptions[0].text.replace(/^\d+\.\s*/,'');
+ ctx.fillText(`${sn} • الآية ${a.n}`,W/2,1110);
+ ctx.font='26px Cairo';ctx.fillStyle='#ddd';
+ ctx.fillText($('rec').selectedOptions[0].text,W/2,1160);
+}
+let showAyah=null,curAc=null,monG=null,curRec=false;
+function paint(a){showAyah=a||ayahs[+$('from').value]}
+function frame(){drawBg(performance.now()/1000);drawText(showAyah);requestAnimationFrame(frame)}
+function setSt(t){$('st').textContent=t}
+
+// ---------- playback / recording ----------
+const EA={'ar.alafasy':'Alafasy_128kbps','ar.abdulbasitmurattal':'Abdul_Basit_Murattal_192kbps','ar.husary':'Husary_128kbps','ar.minshawi':'Minshawy_Murattal_128kbps','ar.mahermuaiqly':'MaherAlMuaiqly128kbps','ar.abdurrahmaansudais':'Abdurrahmaan_As-Sudais_192kbps','ar.saoodshuraym':'Saood_ash-Shuraym_128kbps','ar.ahmedajamy':'Ahmed_ibn_Ali_al-Ajamy_128kbps_ketaballah.net','ar.hudhaify':'Hudhaify_128kbps','ar.shaatree':'Abu_Bakr_Ash-Shaatree_128kbps','ar.muhammadayyoub':'Muhammad_Ayyoub_128kbps','ar.muhammadjibreel':'Muhammad_Jibreel_128kbps'};
+const pad=(n,l)=>String(n).padStart(l,'0');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function trim(ac,b){
+ const th=.01,sr=b.sampleRate,n=b.length,ch=b.numberOfChannels,d=[];
+ for(let c=0;c<ch;c++)d.push(b.getChannelData(c));
+ const loud=i=>{for(let c=0;c<ch;c++)if(Math.abs(d[c][i])>th)return true;return false};
+ let s=0,e=n-1;
+ while(s<n&&!loud(s))s++;
+ while(e>s&&!loud(e))e--;
+ if(s>=e)return b;
+ s=Math.max(0,s-Math.round(.03*sr));e=Math.min(n-1,e+Math.round(.1*sr));
+ const len=e-s+1,o=ac.createBuffer(ch,len,sr),fi=Math.round(.01*sr),fo=Math.round(.04*sr);
+ for(let c=0;c<ch;c++){
+  const x=o.getChannelData(c);x.set(d[c].subarray(s,e+1));
+  for(let i=0;i<fi&&i<len;i++)x[i]*=i/fi;
+  for(let i=0;i<fo&&i<len;i++)x[len-1-i]*=i/fo;
+ }
+ return o;
+}
+async function getBuf(ac,a,id){
+ const urls=[];
+ const ea=f=>`https://everyayah.com/data/${f}/${pad(surNo,3)}${pad(a.n,3)}.mp3`;
+ const inn=(i,b)=>`https://cdn.islamic.network/quran/audio/${b}/${i}/${a.g}.mp3`;
+ if(id.startsWith('ea:')){urls.push(ea(id.slice(3)))}
+ else{const i=id.slice(3);[128,64,192,32].forEach(b=>urls.push(inn(i,b)));if(EA[i])urls.push(ea(EA[i]))}
+ const errs=[];
+ for(let round=0;round<3;round++){
+  for(const u of urls){
+   try{
+    const r=await fetch(u);
+    if(!r.ok){errs.push('HTTP '+r.status+' '+u.split('/')[2]);continue}
+    return trim(ac,await ac.decodeAudioData(await r.arrayBuffer()));
+   }catch(e){errs.push((e.message||e.name||'network')+' '+u.split('/')[2])}
+  }
+  await sleep(1000);
+ }
+ throw new Error('تعذر تحميل صوت الآية '+a.n+' ['+[...new Set(errs)].slice(0,4).join(' | ')+']');
+}
+async function run(rec){
+ if(busy)return;busy=true;stopped=false;
+ $('dl').style.display='none';$('pv').style.display='none';
+ const sel=ayahs.slice(+$('from').value,+$('to').value+1);
+ const id=$('rec').value;
+ await document.fonts.load('40px "Amiri Quran"');
+ const ac=new AudioContext();await ac.resume();
+ let bufs=[];
+ try{
+  for(const a of sel){
+   if(stopped)break;
+   setSt(`جاري تحميل الصوت ${bufs.length+1}/${sel.length}...`);
+   bufs.push(await getBuf(ac,a,id));
+  }
+ }catch(e){setSt('خطأ: '+e.message+' — جرب قارئ تاني');ac.close();busy=false;return}
+ if(stopped||!bufs.length){ac.close();busy=false;setSt('');return}
+ const total=bufs.reduce((x,y)=>x+y.duration,0);
+ const dest=ac.createMediaStreamDestination();
+ const mon=ac.createGain();mon.gain.value=$('mute').dataset.m==='1'?0:+$('vol').value;mon.connect(ac.destination);
+ curAc=ac;monG=mon;curRec=rec;$('pp').textContent='⏸';
+ const gap=+$('gap').value;
+ let cur=sel[0];paint(cur);
+ let mr,chunks=[],mime='';
+ if(rec){
+  const stream=cv.captureStream(30);
+  dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  const want=$('fmt').value;
+  const list=want==='mp4'
+   ?['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm']
+   :['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm'];
+  mime=list.find(m=>MediaRecorder.isTypeSupported(m))||'';
+  mr=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:4e6}:{});
+  mr.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  mr.start(250);
+ }
+ // جدولة الآيات متتابعة بدون فجوات
+ const t0=ac.currentTime+0.5;let t=t0;const starts=[],nodes=[];
+ bufs.forEach(b=>{
+  const n=ac.createBufferSource();n.buffer=b;
+  n.connect(dest);if(!rec)n.connect(mon);
+  n.start(t);starts.push(t);nodes.push(n);t+=b.duration+gap;
+ });
+ const end=t-gap+0.3;
+ window.__stopNodes=()=>nodes.forEach(n=>{try{n.stop()}catch(e){}});
+ await new Promise(res=>{
+  const loop=()=>{
+   const now=ac.currentTime;
+   let i=0;starts.forEach((s,k)=>{if(now>=s)i=k});
+   cur=sel[i];paint(cur);
+   const left=Math.max(0,end-now);$('prog').value=Math.min(1,Math.max(0,(now-t0)/(end-t0)));
+   setSt(`${rec?'جاري التسجيل (صامت)':'معاينة'} • آية ${cur.n} • متبقي ${left.toFixed(1)} ث من ${total.toFixed(1)} ث (سيب التاب مفتوح)`);
+   if(stopped||now>=end)res();else requestAnimationFrame(loop);
+  };
+  loop();
+ });
+ if(rec){
+  await new Promise(r=>{mr.onstop=r;mr.stop()});
+  const blob=new Blob(chunks,{type:mime||'video/webm'});
+  const url=URL.createObjectURL(blob);
+  const ext=(mime||'').includes('mp4')?'mp4':'webm';
+  const a=$('dl');a.href=url;a.download='quran-reel.'+ext;a.style.display='block';
+  a.textContent='⬇ تحميل الفيديو ('+ext+' • '+(blob.size/1048576).toFixed(1)+' MB)';
+  const v=$('pv');v.autoplay=false;v.style.display='block';v.src=url;
+  v.onloadedmetadata=()=>{
+   if(!v.videoWidth)setSt('⚠ الفيديو طلع من غير صورة. غيّر الصيغة إلى WebM وجرب تاني.');
+   else setSt('تم! الفيديو جاهز ✅ (مدته '+total.toFixed(1)+' ثانية)');
+  };
+ }else setSt('انتهت المعاينة');
+ ac.close();curAc=null;busy=false;$('prog').value=0;$('pp').textContent='⏸';
+}
+$('prev').onclick=()=>run(false);
+$('mk').onclick=()=>run(true);
+$('pp').onclick=()=>{
+ if(!curAc)return;
+ if(curRec){setSt('الإيقاف المؤقت متاح في المعاينة فقط. أثناء التسجيل استخدم زرار إيقاف.');return}
+ if(curAc.state==='running'){curAc.suspend();media&&media.pause&&media.pause();$('pp').textContent='▶'}
+ else{curAc.resume();media&&media.play&&media.play();$('pp').textContent='⏸'}
+};
+$('vol').oninput=()=>{if(monG&&$('mute').dataset.m!=='1')monG.gain.value=+$('vol').value};
+$('mute').onclick=()=>{
+ const m=$('mute').dataset.m==='1'?'0':'1';$('mute').dataset.m=m;
+ $('mute').textContent=m==='1'?'🔇':'🔊';
+ if(monG)monG.gain.value=m==='1'?0:+$('vol').value;
+};
+$('stop').onclick=()=>{stopped=true;window.__stopNodes&&window.__stopNodes()};
+$('net').onclick=async()=>{
+ const t=[['everyayah.com','https://everyayah.com/data/Alafasy_128kbps/001001.mp3'],['islamic.network','https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3'],['alquran.cloud','https://api.alquran.cloud/v1/surah/1']];
+ setSt('جاري الفحص...');const out=[];
+ for(const [n,u] of t){try{const r=await fetch(u);out.push(n+(r.ok?' ✅':' ❌ HTTP '+r.status))}catch(e){out.push(n+' ❌ '+(e.message||'فشل'))}}
+ setSt(out.join(' | '));
+};
+init();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
